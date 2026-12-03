@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Für dich</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;1,300;1,400&display=swap" rel="stylesheet">
+<style>
+/*
+VOICE: zart, still, nachts – ein Geschenk, kein Interface
+IDEA: ein kleines Beet weißer Tulpen im Dunkeln, das auf Berührung reagiert
+PICTURE: Vollbild-Canvas, leuchtende fransige Blüten wie im Video
+COLOUR and TYPE: fast schwarz, Weiß, Blattgrün, ein Hauch Rosa; Cormorant Garamond kursiv
+LAYOUT: Titel oben, Tulpen füllen den Bildschirm, Hinweis unten
+*/
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#04050a;overflow:hidden}
+body{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+canvas{display:block;position:fixed;inset:0;width:100vw;height:100vh;cursor:pointer}
+.t{position:fixed;left:0;right:0;text-align:center;pointer-events:none;font-family:'Cormorant Garamond',Georgia,serif;color:#f6f2ec}
+#title{top:6vh;font-size:clamp(30px,5.5vw,58px);font-weight:300;font-style:italic;letter-spacing:.02em;opacity:0;transition:opacity 2.5s;text-shadow:0 0 24px rgba(255,255,255,.35)}
+#msg{top:calc(6vh + clamp(48px,8vw,84px));padding:0 8vw;font-size:clamp(19px,2.8vw,28px);font-style:italic;opacity:0;transform:translateY(8px);transition:opacity .9s,transform .9s;text-shadow:0 0 18px rgba(255,255,255,.45)}
+#msg.show{opacity:1;transform:none}
+#hint{bottom:3.5vh;font-family:system-ui,sans-serif;font-size:13px;color:rgba(255,255,255,.42);opacity:0;transition:opacity 2s;padding:0 16px}
+@media (prefers-reduced-motion:reduce){#title,#msg,#hint{transition:none}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="t" id="title"></div>
+<div class="t" id="msg"></div>
+<div class="t" id="hint">Tippe auf eine Tulpe · tippe daneben, um eine neue zu pflanzen</div>
+<script>
+{
+// ====== HIER ANPASSEN ======
+const NAME = "Sofia";
+const MESSAGES = [
+  "Du bist mein Lieblingsmensch.",
+  "Mit dir ist jeder Tag ein bisschen heller.",
+  "Ich liebe dein Lachen.",
+  "Danke, dass es dich gibt.",
+  "Echte Blumen welken. Die hier nicht.",
+  "Bei dir fühlt sich alles wie Zuhause an.",
+  "Du machst mich zu einem besseren Menschen.",
+  "Ich denk gerade an dich. Eigentlich immer."
+];
+const SECRET = "Ich liebe dich, " + NAME + ".";   // erscheint bei langem Drücken
+// ===========================
+
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const titleEl = document.getElementById('title'), msgEl = document.getElementById('msg'), hintEl = document.getElementById('hint');
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let W, H, DPR;
+function resize(){ DPR = Math.min(devicePixelRatio || 1, 2); W = innerWidth; H = innerHeight; cv.width = W*DPR; cv.height = H*DPR; ctx.setTransform(DPR,0,0,DPR,0,0); }
+addEventListener('resize', resize); resize();
+
+const rand = (a,b) => a + Math.random()*(b-a);
+const clamp = (v,a,b) => v<a?a:v>b?b:v;
+const ease = t => { t = clamp(t,0,1); return 1 - Math.pow(1-t,3); };
+const bez = (a,b,c,d,t) => { const m=1-t; return m*m*m*a + 3*m*m*t*b + 3*m*t*t*c + t*t*t*d; };
+
+function makeFur(n){ const f=[]; for(let i=0;i<n;i++) f.push({s:Math.random()<.5?-1:1,u:Math.pow(Math.random(),.7),l:rand(2,10),j:rand(-.6,.6)}); return f; }
+
+class Tulip{
+  constructor(x, s, delay){
+    this.x = x; this.s = s; this.hf = rand(.36,.54)*(.75+.35*s);
+    this.lean = rand(-.14,.14); this.born = performance.now() + delay;
+    this.ph = rand(0,6.28); this.sp = rand(.6,1.1);
+    this.o0 = rand(.04,.28); this.open = 0; this.bloomUntil = 0; this.push = 0;
+    this.fur = Array.from({length:6}, () => makeFur(70));
+    this.leaves = [{side:-1,len:rand(.35,.55),sp:rand(.25,.45)},{side:1,len:rand(.25,.45),sp:rand(.2,.4)}];
+    this.hx = -999; this.hy = -999; this.hr = 0;
+  }
+  draw(now){
+    const t = (now - this.born)/1000; if(t < 0) return;
+    const s = this.s, h = this.hf*H, gy = H + 4;
+    const g = reduce ? 1 : ease(t/2.4), hg = reduce ? 1 : ease((t-1.5)/1.6);
+    const target = now < this.bloomUntil ? 1 : this.o0;
+    this.open += (target - this.open)*0.035;
+    const sway = Math.sin(now/1000*this.sp + this.ph)*h*.018 + wind*h*.5*s + this.push;
+    const hh = h*Math.max(g,.001);
+    const ex = this.x + (this.lean*h + sway)*g, ey = gy - hh;
+    const cx = this.x + this.lean*h*.25 + sway*.3, cy = gy - hh*.55;
+    ctx.globalAlpha = clamp(.5 + .5*(s-.6)/.45, .45, 1);
+
+    // Blätter
+    const lg = reduce ? 1 : ease(t/2);
+    for(const lf of this.leaves){
+      const len = h*lf.len*lg, bx = this.x, by = gy, lw = Math.max(7, h*.05)*s;
+      const tx = bx + lf.side*len*lf.sp + sway*.35, ty = by - len;
+      ctx.beginPath(); ctx.moveTo(bx, by);
+      ctx.quadraticCurveTo(bx + lf.side*lw*2.6, by - len*.55, tx, ty);
+      ctx.quadraticCurveTo(bx + lf.side*lw*.4, by - len*.45, bx - lf.side*lw*.6, by);
+      const lgd = ctx.createLinearGradient(0, by, 0, ty);
+      lgd.addColorStop(0,'#1d3d24'); lgd.addColorStop(1,'#4f8c55');
+      ctx.fillStyle = lgd; ctx.fill();
+      ctx.strokeStyle = 'rgba(210,245,210,.22)'; ctx.lineWidth = .7; ctx.stroke();
+    }
+    // Stiel
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#3c7440'; ctx.lineWidth = 3.4*s;
+    ctx.beginPath(); ctx.moveTo(this.x, gy); ctx.quadraticCurveTo(cx, cy, ex, ey); ctx.stroke();
+    ctx.strokeStyle = 'rgba(190,235,170,.35)'; ctx.lineWidth = 1*s;
+    ctx.beginPath(); ctx.moveTo(this.x-1, gy); ctx.quadraticCurveTo(cx-1, cy, ex-1, ey); ctx.stroke();
+
+    if(hg <= 0){ ctx.globalAlpha = 1; return; }
+    const ang = Math.atan2(ex - cx, -(ey - cy));
+    const L = clamp(h*.2, 26, 92)*hg, w = L*.46, o = this.open, gl = 16*s*hg, F = this.fur;
+    ctx.save(); ctx.translate(ex, ey); ctx.rotate(ang);
+    petal(L*.95, w*.9, -.28 - .8*o, -w*.35*(1-o), .26, F[0], gl);
+    petal(L*.95, w*.9,  .28 + .8*o,  w*.35*(1-o), .26, F[1], gl);
+    petal(L, w*.95, 0, 0, .18, F[2], gl);
+    stamens(L, o);
+    petal(L*.97, w*.85, -.14 - .55*o, -w*.25*(1-o), 0, F[3], gl);
+    petal(L*.97, w*.85,  .14 + .55*o,  w*.25*(1-o), 0, F[4], gl);
+    petal(L*(.94 - .5*o), w*.9, 0, 0, 0, F[5], gl);
+    ctx.restore();
+    this.hx = ex + Math.sin(ang)*L*.5; this.hy = ey - Math.cos(ang)*L*.5; this.hr = Math.max(L*.85, 26);
+    ctx.globalAlpha = 1;
+  }
+}
+
+function petal(L, w, ang, dx, shade, fur, glow){
+  ctx.save(); ctx.translate(dx, 0); ctx.rotate(ang);
+  ctx.beginPath(); ctx.moveTo(0,0);
+  ctx.bezierCurveTo(w, -L*.12, w, -L*.75, 0, -L);
+  ctx.bezierCurveTo(-w, -L*.75, -w, -L*.12, 0, 0);
+  const g = ctx.createLinearGradient(0, 0, 0, -L);
+  g.addColorStop(0,'#a9c79c'); g.addColorStop(.22,'#e9efe2'); g.addColorStop(.65,'#ffffff'); g.addColorStop(1,'#faf5ef');
+  ctx.shadowColor = 'rgba(255,255,255,.55)'; ctx.shadowBlur = glow;
+  ctx.fillStyle = g; ctx.fill(); ctx.shadowBlur = 0;
+  if(shade > 0){ ctx.fillStyle = `rgba(18,22,34,${shade})`; ctx.fill(); }
+  // Adern
+  ctx.strokeStyle = 'rgba(140,155,145,.2)'; ctx.lineWidth = .6; ctx.beginPath();
+  for(let k=-2;k<=2;k++){ ctx.moveTo(0, -L*.08); ctx.quadraticCurveTo(k*w*.35, -L*.5, k*w*.13, -L*.9); }
+  ctx.stroke();
+  // Fransen wie im Video
+  ctx.beginPath();
+  for(const f of fur){
+    const x = bez(0, f.s*w, f.s*w, 0, f.u), y = bez(0, -L*.12, -L*.75, -L, f.u);
+    let nx = x, ny = y + L*.45; const d = Math.hypot(nx,ny) || 1; nx/=d; ny/=d;
+    const ln = f.l*L/60;
+    ctx.moveTo(x - nx*ln*.3, y - ny*ln*.3);
+    ctx.lineTo(x + nx*ln - ny*f.j*ln, y + ny*ln + nx*f.j*ln);
+  }
+  ctx.strokeStyle = 'rgba(255,255,255,.6)'; ctx.lineWidth = .7; ctx.stroke();
+  ctx.restore();
+}
+
+function stamens(L, o){
+  if(o < .3) return;
+  ctx.save(); ctx.globalAlpha *= (o - .3)/.7;
+  for(let k=0;k<6;k++){
+    const an = (k - 2.5)*.2, len = L*.45, x = Math.sin(an)*len, y = -Math.cos(an)*len;
+    ctx.strokeStyle = 'rgba(225,235,180,.9)'; ctx.lineWidth = 1.1;
+    ctx.beginPath(); ctx.moveTo(0, -L*.05); ctx.lineTo(x, y); ctx.stroke();
+    ctx.fillStyle = '#e0ad35'; ctx.beginPath(); ctx.ellipse(x, y, 1.7, 4.2, an, 0, 7); ctx.fill();
+  }
+  ctx.fillStyle = 'rgba(205,228,175,.95)'; ctx.beginPath(); ctx.ellipse(0, -L*.24, 3, L*.19, 0, 0, 7); ctx.fill();
+  ctx.restore();
+}
+
+// Tulpen anlegen
+let tulips = [];
+function seed(){
+  const n = clamp(Math.round(W/115), 5, 11);
+  const order = [...Array(n).keys()].sort(() => Math.random() - .5);
+  for(let i=0;i<n;i++){
+    const x = W*(.1 + .8*(i + .5)/n) + rand(-18,18);
+    tulips.push(new Tulip(x, rand(.62,1.05), 400 + order[i]*280));
+  }
+  tulips.sort((a,b) => a.s - b.s);
+}
+seed();
+
+// Schnee & Funken
+const snow = Array.from({length:90}, () => flake(true));
+function flake(init){ return {x:rand(0,W), y:init?rand(0,H):-10, r:rand(.5,2), v:rand(.12,.5), ph:rand(0,6.28), a:rand(.2,.75)}; }
+let sparks = [];
+function burst(x, y, n){
+  for(let i=0;i<n;i++){ const a = rand(0,6.28), sp = rand(.6,3.2);
+    sparks.push({x, y, vx:Math.cos(a)*sp, vy:Math.sin(a)*sp - 1.2, life:1, heart:Math.random()<.35, r:rand(1,2.6), sz:rand(7,13)}); }
+}
+function heart(x, y, z){
+  ctx.beginPath(); ctx.moveTo(x, y + z*.3);
+  ctx.bezierCurveTo(x, y, x - z*.5, y, x - z*.5, y + z*.3);
+  ctx.bezierCurveTo(x - z*.5, y + z*.6, x, y + z*.8, x, y + z);
+  ctx.bezierCurveTo(x, y + z*.8, x + z*.5, y + z*.6, x + z*.5, y + z*.3);
+  ctx.bezierCurveTo(x + z*.5, y, x, y, x, y + z*.3); ctx.fill();
+}
+
+// Wind durch Mausbewegung
+let wind = 0, windT = 0, px = -9999, py = -9999, lastX = null;
+
+function frame(now){
+  windT *= .93; wind += (windT - wind)*.06;
+  const bg = ctx.createRadialGradient(W/2, H*.7, 0, W/2, H*.7, Math.max(W,H)*.8);
+  bg.addColorStop(0,'#101422'); bg.addColorStop(1,'#03040a');
+  ctx.fillStyle = bg; ctx.fillRect(0,0,W,H);
+
+  for(const f of snow){
+    if(!reduce){ f.y += f.v; f.x += Math.sin(now/1600 + f.ph)*.25 + wind*8; }
+    if(f.y > H + 10 || f.x < -20 || f.x > W + 20) Object.assign(f, flake(false));
+    ctx.fillStyle = `rgba(255,255,255,${f.a*(.6 + .4*Math.sin(now/700 + f.ph))})`;
+    ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, 7); ctx.fill();
+  }
+  for(const t of tulips){
+    const d = Math.hypot(t.hx - px, t.hy - py);
+    const tgt = d < 150 ? (t.hx - px)/(d || 1)*(1 - d/150)*28 : 0;
+    t.push += (tgt - t.push)*.08;
+    t.draw(now);
+  }
+  const fog = ctx.createLinearGradient(0, H*.82, 0, H);
+  fog.addColorStop(0,'rgba(4,5,10,0)'); fog.addColorStop(1,'rgba(4,5,10,.85)');
+  ctx.fillStyle = fog; ctx.fillRect(0, H*.82, W, H*.18);
+
+  sparks = sparks.filter(p => p.life > 0);
+  for(const p of sparks){
+    p.vy += .025; p.x += p.vx; p.y += p.vy; p.vx *= .985; p.life -= .011;
+    if(p.heart){ ctx.fillStyle = `rgba(255,190,208,${p.life})`; heart(p.x, p.y, p.sz); }
+    else { ctx.fillStyle = `rgba(255,255,255,${p.life})`; ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 7); ctx.fill(); }
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// Texte
+titleEl.textContent = "Für dich, " + NAME;
+setTimeout(() => titleEl.style.opacity = 1, 1400);
+setTimeout(() => { if(!touched) hintEl.style.opacity = 1; }, 4500);
+let touched = false, msgTimer, deck = [];
+function nextMsg(){ if(!deck.length) deck = MESSAGES.slice().sort(() => Math.random() - .5); return deck.pop(); }
+function showMsg(text, ms){
+  msgEl.textContent = text; msgEl.classList.add('show');
+  clearTimeout(msgTimer); msgTimer = setTimeout(() => msgEl.classList.remove('show'), ms);
+}
+
+// Eingabe: Tippen = blühen/pflanzen, lange drücken = Geheimnis
+let holdTimer = null, held = false, downX = 0, downY = 0;
+cv.addEventListener('pointerdown', e => {
+  downX = e.clientX; downY = e.clientY; held = false;
+  holdTimer = setTimeout(() => {
+    held = true; const now = performance.now();
+    for(const t of tulips){ t.bloomUntil = now + 9000; burst(t.hx, t.hy, 14); }
+    showMsg(SECRET, 6000);
+  }, 900);
+});
+cv.addEventListener('pointermove', e => {
+  if(lastX !== null && e.pointerType === 'mouse') windT = clamp(windT + (e.clientX - lastX)*.0005, -.12, .12);
+  lastX = e.clientX; px = e.clientX; py = e.clientY;
+  if(holdTimer && Math.hypot(e.clientX - downX, e.clientY - downY) > 12){ clearTimeout(holdTimer); holdTimer = null; }
+});
+cv.addEventListener('pointerleave', () => { px = py = -9999; lastX = null; });
+cv.addEventListener('pointerup', e => {
+  if(holdTimer){ clearTimeout(holdTimer); holdTimer = null; }
+  if(held) return;
+  if(Math.hypot(e.clientX - downX, e.clientY - downY) > 12) return;
+  if(!touched){ touched = true; hintEl.style.opacity = 0; }
+  if(e.pointerType !== 'mouse'){ px = py = -9999; }
+  const now = performance.now();
+  for(let i = tulips.length - 1; i >= 0; i--){
+    const t = tulips[i];
+    if(Math.hypot(e.clientX - t.hx, e.clientY - t.hy) < t.hr){
+      t.bloomUntil = now + 7000; burst(t.hx, t.hy, 38); showMsg(nextMsg(), 4800); return;
+    }
+  }
+  tulips.push(new Tulip(e.clientX, rand(.65,1.05), 0));
+  if(tulips.length > 32){ const i = tulips.findIndex(t => true); tulips.splice(i, 1); }
+  tulips.sort((a,b) => a.s - b.s);
+  burst(e.clientX, H - 8, 10);
+});
+}
+</script>
+</body>
